@@ -1,4 +1,4 @@
-from datetime import timedelta
+ from datetime import timedelta
 from apscheduler.schedulers.background import BackgroundScheduler
 from models import Campaign, ScheduledEmail, User, db, utcnow
 from services.email_service import send_email
@@ -47,12 +47,14 @@ def process_due_emails(app):
             email_job.status = "sending"
             db.session.commit()
 
+            campaign_user = db.session.get(User, campaign.user_id)
             ok, mode, err = send_email(
                 to_email=email_job.recipient_email,
                 subject=email_job.rendered_subject,
                 body_text=email_job.rendered_body,
                 sender_name=campaign.sender_name,
                 config=app.config,
+                user=campaign_user,
             )
 
             email_job.delivery_mode = mode
