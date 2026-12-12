@@ -1,4 +1,4 @@
-from functools import wraps
+ from functools import wraps
 from authlib.integrations.flask_client import OAuth
 from flask import Blueprint, current_app, jsonify, redirect, render_template, session, url_for
 from models import User, db
@@ -15,7 +15,9 @@ def init_oauth(app):
             client_id=app.config["GOOGLE_CLIENT_ID"],
             client_secret=app.config["GOOGLE_CLIENT_SECRET"],
             server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
-            client_kwargs={"scope": "openid email profile"},
+            client_kwargs={
+                "scope": "openid email profile https://www.googleapis.com/auth/gmail.send"
+            },
         )
 
 
@@ -56,7 +58,11 @@ def auth_google():
     if not (current_app.config.get("GOOGLE_CLIENT_ID") and current_app.config.get("GOOGLE_CLIENT_SECRET")):
         return redirect(url_for("auth.login_page"))
     redirect_uri = url_for("auth.auth_google_callback", _external=True)
-    return oauth.google.authorize_redirect(redirect_uri)
+    return oauth.google.authorize_redirect(
+        redirect_uri,
+        access_type="offline",
+        prompt="consent",
+    )
 
 
 @auth_bp.route("/auth/google/callback")
@@ -87,6 +93,11 @@ def auth_google_callback():
         user.google_id = google_id
         user.name = name
         user.avatar_url = avatar_url
+
+    if token.get("access_token"):
+        user.google_access_token = token.get("access_token")
+    if token.get("refresh_token"):
+        user.google_refresh_token = token.get("refresh_token")
 
     db.session.commit()
     session["user_id"] = user.id
@@ -129,7 +140,9 @@ def api_me(user):
         {
             "user": user.to_dict(),
             "system": {
-                "smtp_configured": is_smtp_configured(current_app.config),
+                "smtp_configured": bool(
+                    user.google_access_token or is_smtp_configured(current_app.config)
+                ),
                 "google_oauth_configured": bool(
                     current_app.config.get("GOOGLE_CLIENT_ID")
                     and current_app.config.get("GOOGLE_CLIENT_SECRET")
