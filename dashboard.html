@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard — OutboxFlow</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-logo">OF</div>
+        <div>
+          <div class="brand-title-sm">OutboxFlow</div>
+          <div class="brand-sub-sm">Email &amp; Slack Ops</div>
+        </div>
+      </div>
+
+      <nav class="nav-menu">
+        <button class="nav-item active" data-view="overview">Overview</button>
+        <button class="nav-item" data-view="compose">+ New Bulk Campaign</button>
+        <button class="nav-item" data-view="scheduled">Scheduled Queue</button>
+        <button class="nav-item" data-view="sent">Sent &amp; Failed Logs</button>
+        <button class="nav-item" data-view="slack">Slack Integration</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-card">
+          {% if user.avatar_url %}
+          <img src="{{ user.avatar_url }}" alt="{{ user.name }}" class="avatar" />
+          {% else %}
+          <div class="avatar avatar-fallback">{{ user.name[:1]|upper }}</div>
+          {% endif %}
+          <div class="user-meta">
+            <div class="user-name">{{ user.name }}</div>
+            <div class="user-email">{{ user.email }}</div>
+          </div>
+        </div>
+        <a href="{{ url_for('auth.logout') }}" class="btn btn-ghost btn-full">Sign Out</a>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <h2 id="view-title">Overview</h2>
+          <p id="view-subtitle" class="muted">Real-time bulk email scheduler &amp; Slack alerts</p>
+        </div>
+        <div class="topbar-badges">
+          <span id="smtp-badge" class="status-badge badge-neutral">Checking SMTP...</span>
+          <span id="slack-badge" class="status-badge badge-neutral">Checking Slack...</span>
+        </div>
+      </header>
+
+      <!-- VIEW: OVERVIEW -->
+      <section id="view-overview" class="view-section active">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Total Campaigns</div>
+            <div class="kpi-value" id="kpi-campaigns">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Scheduled Emails</div>
+            <div class="kpi-value text-indigo" id="kpi-scheduled">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Sent Emails</div>
+            <div class="kpi-value text-green" id="kpi-sent">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Failed Emails</div>
+            <div class="kpi-value text-red" id="kpi-failed">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Delivery Rate</div>
+            <div class="kpi-value" id="kpi-rate">100%</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Slack Alerts Sent</div>
+            <div class="kpi-value text-amber" id="kpi-slack">0</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Recent Campaigns</h3>
+            <button class="btn btn-primary btn-sm" onclick="switchView('compose')">+ Schedule Campaign</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Campaign</th>
+                  <th>Subject</th>
+                  <th>Progress</th>
+                  <th>Throttle</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="campaigns-tbody">
+                <tr><td colspan="6" class="empty-cell">Loading campaigns...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: COMPOSE -->
+      <section id="view-compose" class="view-section">
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Schedule Bulk Email Campaign</h3>
+            <a href="/api/sample-csv" class="btn btn-secondary btn-sm">Download Sample CSV</a>
+          </div>
+
+          <form id="campaign-form" class="form-grid">
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="camp-name">Campaign Name</label>
+                <input id="camp-name" name="name" type="text" placeholder="e.g., Q4 Product Launch Outreach" required />
+              </div>
+              <div class="form-group">
+                <label for="camp-sender">Sender Name</label>
+                <input id="camp-sender" name="sender_name" type="text" value="{{ user.name }}" required />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="camp-subject">Email Subject <span class="hint">Supports {{name}} and {{company}}</span></label>
+              <input id="camp-subject" name="subject" type="text" placeholder="Quick intro for {{company}}, {{name}}" required />
+            </div>
+
+            <div class="form-group">
+              <label for="camp-body">Email Body</label>
+              <textarea id="camp-body" name="body" rows="6" placeholder="Hi {{name}},&#10;&#10;We built OutboxFlow to help {{company}} automate scheduled outreach and real-time Slack reporting...&#10;&#10;Best,&#10;{{ user.name }}" required></textarea>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="camp-csv">Upload Recipients CSV <span class="hint">(columns: email, name, company)</span></label>
+                <input id="camp-csv" name="csv_file" type="file" accept=".csv,text/csv" />
+              </div>
+              <div class="form-group">
+                <label for="camp-recipients">Or Paste Recipients <span class="hint">(one per line: email, name, company)</span></label>
+                <textarea id="camp-recipients" name="recipients_text" rows="4" placeholder="alex@acme.com, Alex, Acme&#10;priya@cloudscale.ai, Priya, CloudScale"></textarea>
+              </div>
+            </div>
+
+            <div class="form-row-3">
+              <div class="form-group">
+                <label for="camp-start">Start Date &amp; Time (Local)</label>
+                <input id="camp-start" name="scheduled_at" type="datetime-local" />
+                <label class="checkbox-inline">
+                  <input id="camp-send-now" type="checkbox" checked />
+                  Send immediately (starts within 5s)
+                </label>
+              </div>
+              <div class="form-group">
+                <label for="camp-delay">Delay Between Emails (seconds)</label>
+                <input id="camp-delay" name="delay_seconds" type="number" min="0" max="3600" value="5" />
+              </div>
+              <div class="form-group">
+                <label for="camp-limit">Hourly Rate Limit</label>
+                <input id="camp-limit" name="hourly_limit" type="number" min="1" max="10000" value="100" />
+              </div>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" id="submit-campaign-btn">Schedule Bulk Campaign</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- VIEW: SCHEDULED QUEUE -->
+      <section id="view-scheduled" class="view-section">
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Scheduled Email Queue</h3>
+            <button class="btn btn-secondary btn-sm" onclick="refreshAll()">Refresh</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Recipient</th>
+                  <th>Campaign</th>
+                  <th>Subject</th>
+                  <th>Scheduled For (Local)</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="scheduled-tbody">
+                <tr><td colspan="5" class="empty-cell">No scheduled emails.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: SENT & FAILED LOGS -->
+      <section id="view-sent" class="view-section">
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Sent &amp; Failed Delivery Logs</h3>
+            <div class="filter-group">
+              <select id="email-status-filter" onchange="loadSentEmails()">
+                <option value="all">All Statuses</option>
+                <option value="sent">Sent Only</option>
+                <option value="failed">Failed Only</option>
+                <option value="cancelled">Cancelled Only</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Recipient</th>
+                  <th>Campaign</th>
+                  <th>Subject</th>
+                  <th>Mode</th>
+                  <th>Sent At</th>
+                  <th>Status / Error</th>
+                </tr>
+              </thead>
+              <tbody id="sent-tbody">
+                <tr><td colspan="6" class="empty-cell">No delivery logs yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: SLACK INTEGRATION -->
+      <section id="view-slack" class="view-section">
+        <div class="two-col">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Connect Slack Workspace</h3>
+            </div>
+            <form id="slack-form" class="form-grid">
+              <div class="form-group">
+                <label for="slack-webhook">Option A: Slack Incoming Webhook URL (Recommended)</label>
+                <input id="slack-webhook" type="url" placeholder="https://hooks.slack.com/services/T000/B000/XXXX" />
+                <div class="hint" id="slack-webhook-hint">Paste your Incoming Webhook URL from api.slack.com/apps</div>
+              </div>
+
+              <div class="divider-label">OR Option B: Slack Bot Token + Channel</div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="slack-bot-token">Bot User OAuth Token</label>
+                  <input id="slack-bot-token" type="password" placeholder="xoxb-..." />
+                </div>
+                <div class="form-group">
+                  <label for="slack-channel">Channel ID or Name</label>
+                  <input id="slack-channel" type="text" placeholder="#email-alerts or C01234567" />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label>Notification Triggers</label>
+                <label class="checkbox-inline"><input type="checkbox" id="notify-scheduled" checked /> Campaign Scheduled</label>
+                <label class="checkbox-inline"><input type="checkbox" id="notify-completed" checked /> Campaign Completed Summary</label>
+                <label class="checkbox-inline"><input type="checkbox" id="notify-failed" checked /> Delivery Failure Alert</label>
+              </div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Save Slack Settings</button>
+                <button type="button" class="btn btn-secondary" id="test-slack-btn">Send Test Message</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Slack Alert History</h3>
+              <button class="btn btn-secondary btn-sm" onclick="loadSlackLogs()">Refresh</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Event</th>
+                    <th>Summary</th>
+                    <th>Result</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody id="slack-logs-tbody">
+                  <tr><td colspan="4" class="empty-cell">No Slack alerts sent yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
