@@ -16,6 +16,8 @@ class User(db.Model):
     email = db.Column(db.String(255), unique=True, nullable=False, index=True)
     name = db.Column(db.String(255), nullable=False)
     avatar_url = db.Column(db.String(512), nullable=True)
+    google_access_token = db.Column(db.Text, nullable=True)
+    google_refresh_token = db.Column(db.Text, nullable=True)
 
     # Slack settings
     slack_webhook_url = db.Column(db.String(512), nullable=True)
@@ -105,7 +107,7 @@ class ScheduledEmail(db.Model):
     # scheduled | sending | sent | failed | cancelled
     status = db.Column(db.String(32), default="scheduled", nullable=False, index=True)
     error_message = db.Column(db.Text, nullable=True)
-    delivery_mode = db.Column(db.String(32), default="smtp", nullable=False)
+    delivery_mode = db.Column(db.String(32), default="gmail_api", nullable=False)
 
     def to_dict(self):
         return {
@@ -150,3 +152,4 @@ class SlackLog(db.Model):
             "error_message": self.error_message,
             "created_at": self.created_at.isoformat() + "Z",
         }
+        
