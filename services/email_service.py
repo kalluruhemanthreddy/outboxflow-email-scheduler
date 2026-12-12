@@ -1,3 +1,4 @@
+ import base64
 import csv
 import io
 import re
@@ -5,7 +6,8 @@ import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
+import requests
 
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
@@ -81,7 +83,6 @@ def parse_recipients_from_text(raw_text: str) -> Tuple[List[Dict[str, str]], Lis
         if not line or line.lower().startswith("email"):
             continue
         parts = [p.strip() for p in line.split(",")]
-        # Handle comma-separated list of emails on a single line
         if len(parts) > 1 and all(is_valid_email(p) for p in parts if p):
             for p in parts:
                 if not p:
@@ -114,29 +115,10 @@ def is_smtp_configured(config) -> bool:
     return bool(config.get("SMTP_HOST") and config.get("SMTP_USER") and config.get("SMTP_PASS"))
 
 
-def send_email(
-    to_email: str,
-    subject: str,
-    body_text: str,
-    sender_name: str,
-    config,
-) -> Tuple[bool, str, str]:
-    """
-    Send an email via SMTP if configured; otherwise run in dry-run simulation mode.
-    Returns (success, delivery_mode, error_message).
-    """
-    if not is_smtp_configured(config):
-        return True, "dry_run", ""
-
-    smtp_host = config["SMTP_HOST"]
-    smtp_port = int(config.get("SMTP_PORT", 587))
-    smtp_user = config["SMTP_USER"]
-    smtp_pass = config["SMTP_PASS"]
-    use_tls = bool(config.get("SMTP_USE_TLS", True))
-
+def _build_mime_message(to_email: str, subject: str, body_text: str, sender_name: str, sender_email: str) -> MIMEMultipart:
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
-    msg["From"] = formataddr((sender_name or "OutboxFlow", smtp_user))
+    msg["From"] = formataddr((sender_name or "OutboxFlow", sender_email))
     msg["To"] = to_email
 
     html_body = body_text.replace("\n", "<br>")
@@ -148,6 +130,92 @@ def send_email(
             "utf-8",
         )
     )
+    return msg
+
+
+def _refresh_google_access_token(user, config) -> Optional[str]:
+    if not (user and user.google_refresh_token and config.get("GOOGLE_CLIENT_ID") and config.get("GOOGLE_CLIENT_SECRET")):
+        return None
+    try:
+        resp = requests.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "client_id": config["GOOGLE_CLIENT_ID"],
+                "client_secret": config["GOOGLE_CLIENT_SECRET"],
+                "refresh_token": user.google_refresh_token,
+                "grant_type": "refresh_token",
+            },
+            timeout=10,
+        )
+        if resp.status_code == 200:
+            new_token = resp.json().get("access_token")
+            if new_token:
+                from models import db
+                user.google_access_token = new_token
+                db.session.commit()
+                return new_token
+    except Exception:
+        return None
+    return None
+
+
+def _send_via_gmail_api(to_email: str, subject: str, body_text: str, sender_name: str, user, config) -> Tuple[bool, str, str]:
+    msg = _build_mime_message(to_email, subject, body_text, sender_name, user.email)
+    raw_b64 = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+
+    token = user.google_access_token
+    url = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+
+    for attempt in range(2):
+        try:
+            resp = requests.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+                json={"raw": raw_b64},
+                timeout=15,
+            )
+            if 200 <= resp.status_code < 300:
+                return True, "gmail_api", ""
+            if resp.status_code == 401 and attempt == 0:
+                refreshed = _refresh_google_access_token(user, config)
+                if refreshed:
+                    token = refreshed
+                    continue
+            return False, "gmail_api", f"Gmail API HTTP {resp.status_code}: {resp.text[:300]}"
+        except Exception as exc:
+            return False, "gmail_api", str(exc)
+
+    return False, "gmail_api", "Gmail API authorization failed."
+
+
+def send_email(
+    to_email: str,
+    subject: str,
+    body_text: str,
+    sender_name: str,
+    config,
+    user=None,
+) -> Tuple[bool, str, str]:
+    """
+    Send an email via Gmail REST API over HTTPS (works on Render free tier!)
+    if the user signed in with Google; otherwise fall back to SMTP or dry-run.
+    """
+    if user and getattr(user, "google_access_token", None):
+        return _send_via_gmail_api(to_email, subject, body_text, sender_name, user, config)
+
+    if not is_smtp_configured(config):
+        return True, "dry_run", ""
+
+    smtp_host = config["SMTP_HOST"]
+    smtp_port = int(config.get("SMTP_PORT", 587))
+    smtp_user = config["SMTP_USER"]
+    smtp_pass = config["SMTP_PASS"]
+    use_tls = bool(config.get("SMTP_USE_TLS", True))
+
+    msg = _build_mime_message(to_email, subject, body_text, sender_name, smtp_user)
 
     try:
         if smtp_port == 465:
